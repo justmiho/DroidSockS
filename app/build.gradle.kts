@@ -19,21 +19,47 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures {
+        compose = true
+    }
+
+    val releaseStoreFile = project.findProperty("DROIDSOCKS_STORE_FILE") as String?
+    val releaseStorePass = project.findProperty("DROIDSOCKS_STORE_PASSWORD") as String?
+    val releaseKeyAlias = project.findProperty("DROIDSOCKS_KEY_ALIAS") as String?
+    val releaseKeyPass = project.findProperty("DROIDSOCKS_KEY_PASSWORD") as String?
+    val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePass, releaseKeyAlias, releaseKeyPass)
+        .all { !it.isNullOrBlank() }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
-    }
-    buildFeatures {
-        compose = true
     }
 }
 
