@@ -26,6 +26,8 @@ class Socks5Server(
         Thread(r, "Socks5-Worker").apply { isDaemon = true }
     }
     private lateinit var acceptThread: Thread
+    private val activeUdpRelays =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socks5UdpRelay, Boolean>())
 
     val bytesIn = AtomicLong(0)
     val bytesOut = AtomicLong(0)
@@ -47,6 +49,8 @@ class Socks5Server(
         if (!running.compareAndSet(true, false)) return
         try { serverSocket?.close() } catch (_: IOException) {}
         executor.shutdownNow()
+        activeUdpRelays.forEach { it.stop() }
+        activeUdpRelays.clear()
     }
 
     private fun acceptLoop() {
@@ -70,11 +74,24 @@ class Socks5Server(
             if (!negotiateMethod(input, output)) {
                 closeQuietly(client); return
             }
-            val remote = handleRequest(input, output)
-            if (remote == null) {
-                closeQuietly(client); return
+            when (val result = handleRequest(input, output)) {
+                is RequestResult.Tcp -> relay(client, result.remote)
+                is RequestResult.Udp -> {
+                    activeUdpRelays.add(result.relay)
+                    try {
+                        // UDP 关联与 TCP 控制连接同生共死:阻塞读至 EOF/异常
+                        val buf = ByteArray(64)
+                        try {
+                            while (input.read(buf) >= 0) { /* discard */ }
+                        } catch (_: IOException) {}
+                    } finally {
+                        result.relay.stop()
+                        activeUdpRelays.remove(result.relay)
+                    }
+                    closeQuietly(client)
+                }
+                null -> closeQuietly(client)
             }
-            relay(client, remote)
         } catch (_: IOException) {
             closeQuietly(client)
         }
@@ -112,7 +129,12 @@ class Socks5Server(
         return ok
     }
 
-    private fun handleRequest(input: InputStream, output: OutputStream): Socket? {
+    private sealed class RequestResult {
+        class Tcp(val remote: Socket) : RequestResult()
+        class Udp(val relay: Socks5UdpRelay) : RequestResult()
+    }
+
+    private fun handleRequest(input: InputStream, output: OutputStream): RequestResult? {
         if (input.read() != 0x05) return null
         val cmd = input.read()
         input.read() // RSV
@@ -120,42 +142,58 @@ class Socks5Server(
         val host: String = when (atyp) {
             0x01 -> {
                 val a = ByteArray(4); readFully(input, a)
-                InetAddress.getByAddress(a).hostAddress ?: return reply(output, 0x01, null)
+                InetAddress.getByAddress(a).hostAddress ?: run { reply(output, 0x01, 0); return null }
             }
             0x03 -> {
-                val len = input.read(); if (len <= 0) return reply(output, 0x01, null)
+                val len = input.read(); if (len <= 0) { reply(output, 0x01, 0); return null }
                 val a = ByteArray(len); readFully(input, a)
                 String(a, Charsets.US_ASCII)
             }
             0x04 -> {
                 val a = ByteArray(16); readFully(input, a)
-                InetAddress.getByAddress(a).hostAddress ?: return reply(output, 0x01, null)
+                InetAddress.getByAddress(a).hostAddress ?: run { reply(output, 0x01, 0); return null }
             }
-            else -> return reply(output, 0x08, null)
+            else -> { reply(output, 0x08, 0); return null }
         }
         val p1 = input.read(); val p2 = input.read()
         if (p1 < 0 || p2 < 0) return null
         val dstPort = ((p1 and 0xFF) shl 8) or (p2 and 0xFF)
 
-        if (cmd != 0x01) return reply(output, 0x07, null)
-
-        val remote = try {
-            Socket().apply {
-                tcpNoDelay = true
-                connect(InetSocketAddress(host, dstPort), CONNECT_TIMEOUT_MS)
+        return when (cmd) {
+            0x01 -> { // CONNECT
+                val remote = try {
+                    Socket().apply {
+                        tcpNoDelay = true
+                        connect(InetSocketAddress(host, dstPort), CONNECT_TIMEOUT_MS)
+                    }
+                } catch (_: IOException) {
+                    reply(output, 0x05, 0); return null
+                }
+                reply(output, 0x00, 0)
+                RequestResult.Tcp(remote)
             }
-        } catch (_: IOException) {
-            return reply(output, 0x05, null)
+            0x03 -> { // UDP ASSOCIATE — DST.ADDR/PORT 仅为提示,我们用 reply 中的 BND.PORT 通知客户端实际监听端口
+                val relay = try {
+                    Socks5UdpRelay(bytesIn, bytesOut).also { it.start() }
+                } catch (_: IOException) {
+                    reply(output, 0x01, 0); return null
+                }
+                reply(output, 0x00, relay.boundPort)
+                RequestResult.Udp(relay)
+            }
+            else -> { reply(output, 0x07, 0); return null }
         }
-        reply(output, 0x00, null)
-        return remote
     }
 
-    private fun reply(output: OutputStream, rep: Int, ignored: Any?): Socket? {
-        // VER REP RSV ATYP=IPv4 BND.ADDR(4)=0.0.0.0 BND.PORT(2)=0
-        output.write(byteArrayOf(0x05, rep.toByte(), 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+    private fun reply(output: OutputStream, rep: Int, bndPort: Int) {
+        // VER REP RSV ATYP=IPv4 BND.ADDR(4)=0.0.0.0 BND.PORT(2)
+        output.write(byteArrayOf(
+            0x05, rep.toByte(), 0x00, 0x01,
+            0, 0, 0, 0,
+            ((bndPort ushr 8) and 0xFF).toByte(),
+            (bndPort and 0xFF).toByte(),
+        ))
         output.flush()
-        return null
     }
 
     private fun relay(a: Socket, b: Socket) {
