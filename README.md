@@ -70,6 +70,12 @@ app/src/main/java/io/github/justmiho/droidsocks/
 2. 点击启动按钮,服务进入前台运行
 3. 在其他设备上将 SOCKS5 代理指向 `手机内网 IP:端口` 即可
 
+## 致谢
+
+DroidSockS 的 Dashboard 视觉风格与网络检测功能在交互层面参考了
+[FlClash](https://github.com/chen08209/FlClash)(GPL-3.0)。
+本项目 UI 与代码均为基于 Jetpack Compose 与 Kotlin 独立重写,未引用其源码。
+
 ## License
 
-未指定。本仓库目前为个人项目,如需复用请先联系作者。
+本项目以 [GPL-3.0](LICENSE) 协议开源。任何基于本项目的衍生作品须以同等协议开源并保留版权声明。
