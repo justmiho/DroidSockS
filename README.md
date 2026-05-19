@@ -3,6 +3,12 @@
 一个运行在 Android 设备上的本地 SOCKS5 代理服务器,使用 Kotlin + Jetpack Compose 实现。
 将手机变为局域网内的 SOCKS5 代理出口,可供同一 Wi-Fi 下的其他设备(PC、平板等)使用手机的网络出口。
 
+## 截图
+
+<p align="center">
+  <img src="https://justmiho.github.io/picx-images-hosting/Screenshot_20260519-164353.7w7g9qs33j.webp" width="320" alt="DroidSockS Dashboard 截图" />
+</p>
+
 ## 功能特性
 
 - **SOCKS5 服务器**:纯 Kotlin 实现,支持 CONNECT 命令、IPv4 / IPv6 / 域名解析
